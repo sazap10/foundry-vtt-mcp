@@ -153,6 +153,83 @@ describe('CharacterTools.handleGetCharacterEntity', () => {
       parentItemName: 'MCP Test Feature',
     });
   });
+
+  it('forwards parentItemIdentifier and preserves nested-item metadata', async () => {
+    const nestedItems = [
+      { id: 'ephdoc0000000000', name: 'Strike: Implant', type: 'action', ephemeral: false },
+    ];
+    const { tools, query } = makeCharacterTools({
+      success: true,
+      entityType: 'item',
+      entity: {
+        id: 'ephdoc0000000000',
+        name: 'Strike: Implant',
+        type: 'action',
+        system: { activation: { consumption: [{ type: 'resource', resource: 'inv' }] } },
+        nestedItems,
+        parentItemId: 'weapon0000000001',
+        parentItemName: 'Implant',
+        ephemeral: false,
+      },
+    });
+
+    const result = await tools.handleGetCharacterEntity({
+      characterIdentifier: 'MCP Test Actor',
+      entityIdentifier: 'Strike: Implant',
+      parentItemIdentifier: 'Implant',
+    });
+
+    expect(query).toHaveBeenCalledWith('foundry-mcp-bridge.getCharacterEntity', {
+      characterIdentifier: 'MCP Test Actor',
+      entityIdentifier: 'Strike: Implant',
+      parentItemIdentifier: 'Implant',
+    });
+    expect(result).toMatchObject({
+      entityType: 'item',
+      id: 'ephdoc0000000000',
+      nestedItems,
+      parentItemId: 'weapon0000000001',
+      parentItemName: 'Implant',
+      ephemeral: false,
+    });
+  });
+});
+
+describe('CharacterTools manage-world-items inside a parent item', () => {
+  it('forwards parentItemId for add-to-actor', async () => {
+    const { tools, query } = makeCharacterTools({ created: [] });
+    const items = [{ name: 'Overcharge', type: 'action', system: { activation: {} } }];
+
+    await tools.handleManageWorldItems({
+      action: 'add-to-actor',
+      actorIdentifier: 'actor-id',
+      parentItemId: 'weapon0000000001',
+      items,
+    });
+
+    expect(query).toHaveBeenCalledWith('foundry-mcp-bridge.addActorItems', {
+      actorIdentifier: 'actor-id',
+      parentItemId: 'weapon0000000001',
+      items,
+    });
+  });
+
+  it('forwards parentItemId for remove-from-actor', async () => {
+    const { tools, query } = makeCharacterTools({ removed: [] });
+
+    await tools.handleManageWorldItems({
+      action: 'remove-from-actor',
+      actorIdentifier: 'actor-id',
+      parentItemId: 'weapon0000000001',
+      itemIds: ['action0000000001'],
+    });
+
+    expect(query).toHaveBeenCalledWith('foundry-mcp-bridge.removeActorItems', {
+      actorIdentifier: 'actor-id',
+      parentItemId: 'weapon0000000001',
+      itemIds: ['action0000000001'],
+    });
+  });
 });
 
 describe('CharacterTools.handleGetCharacter representation metadata', () => {

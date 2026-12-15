@@ -93,6 +93,25 @@ describe('manage-actors update-items action', () => {
     expect(result).toEqual(updateResult);
   });
 
+  it('forwards parentItemId for an item embedded in another item', async () => {
+    const { tools, query } = makeTools(async () => ({ updated: [], total: 0 }));
+
+    await tools.handleManageActors({
+      action: 'update-items',
+      actorIdentifier: 'actor-id',
+      itemUpdates: [
+        { id: 'action-id', parentItemId: 'weapon-id', system: { activation: { consumption: [] } } },
+      ],
+    });
+
+    expect(query).toHaveBeenCalledWith('foundry-mcp-bridge.updateActorItems', {
+      actorIdentifier: 'actor-id',
+      itemUpdates: [
+        { id: 'action-id', parentItemId: 'weapon-id', system: { activation: { consumption: [] } } },
+      ],
+    });
+  });
+
   it('rejects Item ActiveEffects instead of reporting success', async () => {
     const { tools, query } = makeTools();
 
