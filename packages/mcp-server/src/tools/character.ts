@@ -254,6 +254,11 @@ export class CharacterTools {
               description:
                 'For "add-to-actor" and "remove-from-actor": actor name or ID to receive or lose the items.',
             },
+            parentItemId: {
+              type: 'string',
+              description:
+                'Optional, for "add-to-actor" and "remove-from-actor": ID of an item on the actor to add the items into or remove them from, instead of the actor itself (e.g. actions inside a Cosmere RPG weapon, which accept only type "action"). System-generated embedded items cannot be removed.',
+            },
             itemIds: {
               type: 'array',
               description:
@@ -524,10 +529,11 @@ export class CharacterTools {
 
     const schema = z.object({
       actorIdentifier: z.string().min(1, 'Actor identifier cannot be empty'),
+      parentItemId: z.string().min(1).optional(),
       items: z.array(itemSchema).min(1, 'At least one item is required'),
     });
 
-    const { actorIdentifier, items } = schema.parse(args);
+    const { actorIdentifier, parentItemId, items } = schema.parse(args);
 
     this.logger.info('Adding items to actor', {
       actorIdentifier,
@@ -538,6 +544,7 @@ export class CharacterTools {
     try {
       const result = await this.foundryClient.query('foundry-mcp-bridge.addActorItems', {
         actorIdentifier,
+        ...(parentItemId ? { parentItemId } : {}),
         items,
       });
 
@@ -729,12 +736,13 @@ export class CharacterTools {
         itemIds: z.array(z.string().min(1)).optional(),
         itemNames: z.array(z.string().min(1)).optional(),
         type: z.string().optional(),
+        parentItemId: z.string().min(1).optional(),
       })
       .refine(v => (v.itemIds?.length ?? 0) + (v.itemNames?.length ?? 0) > 0, {
         message: 'Provide itemIds and/or itemNames identifying the items to remove',
       });
 
-    const { actorIdentifier, itemIds, itemNames, type } = schema.parse(args);
+    const { actorIdentifier, itemIds, itemNames, type, parentItemId } = schema.parse(args);
 
     this.logger.info('Removing items from actor', {
       actorIdentifier,
@@ -749,6 +757,7 @@ export class CharacterTools {
         ...(itemIds !== undefined ? { itemIds } : {}),
         ...(itemNames !== undefined ? { itemNames } : {}),
         ...(type !== undefined ? { type } : {}),
+        ...(parentItemId ? { parentItemId } : {}),
       });
 
       this.logger.debug('Successfully removed actor items', {
