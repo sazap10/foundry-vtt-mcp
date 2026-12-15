@@ -1700,6 +1700,24 @@ class PersistentCreatureIndex {
   }
 }
 
+/**
+ * Items embedded inside another Item. Some systems (Cosmere RPG 3.x) give Items an `items`
+ * collection holding actions such as a weapon's Strike; most systems have none.
+ */
+function nestedItemsOf(parent: { items?: unknown }): Array<Record<string, any>> {
+  const nested = parent.items;
+  if (!nested || typeof nested !== 'object' || !(Symbol.iterator in nested)) return [];
+  return Array.from(nested as Iterable<Record<string, any>>);
+}
+
+/**
+ * Cosmere RPG generates some embedded documents on every load (a weapon's default Strike)
+ * without storing them; those lack `_stats.createdTime` and cannot be updated.
+ */
+function isEphemeralDocument(doc: { _stats?: { createdTime?: unknown } }): boolean {
+  return !doc._stats?.createdTime;
+}
+
 // dnd5e stores short size keys (sm/med/lg/grg); normalize both sides for filtering
 const DND5E_SIZE: Record<string, string> = {
   tiny: 'tiny',
@@ -8334,6 +8352,7 @@ export class FoundryDataAccess {
   async getCharacterEntity(data: {
     characterIdentifier: string;
     entityIdentifier: string;
+    parentItemIdentifier?: string;
   }): Promise<any> {
     this.validateFoundryState();
 
@@ -8342,46 +8361,98 @@ export class FoundryDataAccess {
         const source = document?.toObject?.() ?? document?._source ?? document ?? {};
         return source as Record<string, any>;
       };
+      const matches = (doc: any, identifier: string): boolean =>
+        doc.id === identifier || doc.name?.toLowerCase() === identifier.toLowerCase();
+      const serializeItem = (item: any) => {
+        const itemData = serializeDocument(item);
+        const itemSystem = this.sanitizeData(itemData.system ?? {});
+        if (Object.prototype.hasOwnProperty.call(itemData.system ?? {}, 'advancement')) {
+          itemSystem.advancement = this.sanitizeData(itemData.system.advancement);
+        }
+        return { itemData, itemSystem };
+      };
+      // Items embedded inside this item (e.g. Cosmere RPG actions inside a weapon)
+      const describeNestedItems = (parent: any) => {
+        const nested = nestedItemsOf(parent);
+        if (nested.length === 0) return undefined;
+        return nested.map((child: any) => ({
+          id: child.id,
+          name: child.name,
+          type: child.type,
+          ephemeral: isEphemeralDocument(child),
+          system: serializeItem(child).itemSystem,
+        }));
+      };
+      const itemResult = (item: any, parent?: any) => {
+        const { itemData, itemSystem } = serializeItem(item);
+        const nestedItems = describeNestedItems(item);
+        return {
+          success: true,
+          entityType: 'item',
+          entity: {
+            id: item.id,
+            name: item.name,
+            type: item.type,
+            img: item.img,
+            description: itemSystem.description?.value || itemSystem.description || '',
+            system: itemSystem,
+            effects: itemData.effects ?? [],
+            ...(nestedItems ? { nestedItems } : {}),
+            ...(parent
+              ? {
+                  parentItemId: parent.id,
+                  parentItemName: parent.name,
+                  ephemeral: isEphemeralDocument(item),
+                }
+              : {}),
+          },
+        };
+      };
 
       // Find the character first
       const actors = game.actors?.contents || [];
-      const character = actors.find(
-        (actor: any) =>
-          actor.id === data.characterIdentifier ||
-          actor.name?.toLowerCase() === data.characterIdentifier.toLowerCase()
-      );
+      const character = actors.find((actor: any) => matches(actor, data.characterIdentifier));
 
       if (!character) {
         throw new Error(`Character not found: "${data.characterIdentifier}"`);
       }
 
-      // Search in items first (by ID or name)
       const items = character.items?.contents || [];
-      let entity = items.find(
-        (item: any) =>
-          item.id === data.entityIdentifier ||
-          item.name?.toLowerCase() === data.entityIdentifier.toLowerCase()
-      );
+
+      // Scoped lookup of an item embedded inside another item
+      if (data.parentItemIdentifier) {
+        const parent = items.find((item: any) => matches(item, data.parentItemIdentifier!));
+        if (!parent) {
+          throw new Error(
+            `Item not found on character "${character.name}": ${data.parentItemIdentifier}`
+          );
+        }
+        const child = nestedItemsOf(parent).find((item: any) =>
+          matches(item, data.entityIdentifier)
+        );
+        if (!child) {
+          throw new Error(
+            `Item "${data.entityIdentifier}" not found inside "${parent.name}" on character "${character.name}"`
+          );
+        }
+        return itemResult(child, parent);
+      }
+
+      // Search in items first (by ID or name)
+      let entity = items.find((item: any) => matches(item, data.entityIdentifier));
 
       if (entity) {
-        const itemData = serializeDocument(entity);
-        const itemSystem = this.sanitizeData(itemData.system ?? {});
-        if (Object.prototype.hasOwnProperty.call(itemData.system ?? {}, 'advancement')) {
-          itemSystem.advancement = this.sanitizeData(itemData.system.advancement);
+        return itemResult(entity);
+      }
+
+      // Search in items embedded inside items
+      for (const parent of items) {
+        const child = nestedItemsOf(parent).find((item: any) =>
+          matches(item, data.entityIdentifier)
+        );
+        if (child) {
+          return itemResult(child, parent);
         }
-        return {
-          success: true,
-          entityType: 'item',
-          entity: {
-            id: entity.id,
-            name: entity.name,
-            type: entity.type,
-            img: entity.img,
-            description: itemSystem.description?.value || itemSystem.description || '',
-            system: itemSystem,
-            effects: itemData.effects ?? [],
-          },
-        };
       }
 
       // Search in actions (for systems that have actions as separate entities)
@@ -11657,8 +11728,17 @@ export class FoundryDataAccess {
    */
   async updateActorItems(
     actorIdentifier: string,
-    itemUpdates: Array<{ id: string; name?: string; img?: string; system?: Record<string, any> }>
-  ): Promise<{ updated: Array<{ id: string; name: string }>; total: number }> {
+    itemUpdates: Array<{
+      id: string;
+      parentItemId?: string;
+      name?: string;
+      img?: string;
+      system?: Record<string, any>;
+    }>
+  ): Promise<{
+    updated: Array<{ id: string; name: string; parentItemId?: string }>;
+    total: number;
+  }> {
     const actor =
       (game.actors.get(actorIdentifier) as any) ??
       (game.actors.find(
@@ -11666,11 +11746,29 @@ export class FoundryDataAccess {
       ) as any);
     if (!actor) throw new Error(`Actor not found: ${actorIdentifier}`);
 
-    const updated: Array<{ id: string; name: string }> = [];
+    const updated: Array<{ id: string; name: string; parentItemId?: string }> = [];
 
     for (const u of itemUpdates) {
-      const item = actor.items.get(u.id) as any;
-      if (!item) throw new Error(`Item ${u.id} not found on actor "${actor.name}"`);
+      let item: any;
+      if (u.parentItemId) {
+        const parent = actor.items.get(u.parentItemId);
+        if (!parent) throw new Error(`Item ${u.parentItemId} not found on actor "${actor.name}"`);
+        item = nestedItemsOf(parent).find((child: any) => child.id === u.id);
+        if (!item) {
+          throw new Error(
+            `Item ${u.id} not found inside "${parent.name}" on actor "${actor.name}"`
+          );
+        }
+        if (isEphemeralDocument(item)) {
+          throw new Error(
+            `"${item.name}" inside "${parent.name}" is generated by the game system and is not stored, ` +
+              'so it cannot be edited. Add a stored action to the item in Foundry instead.'
+          );
+        }
+      } else {
+        item = actor.items.get(u.id);
+        if (!item) throw new Error(`Item ${u.id} not found on actor "${actor.name}"`);
+      }
 
       const patch: Record<string, any> = {};
       if (u.name !== undefined) patch.name = u.name;
@@ -11678,7 +11776,11 @@ export class FoundryDataAccess {
       if (u.system !== undefined) patch.system = u.system;
 
       await item.update(patch);
-      updated.push({ id: item.id, name: u.name ?? item.name });
+      updated.push({
+        id: item.id,
+        name: u.name ?? item.name,
+        ...(u.parentItemId ? { parentItemId: u.parentItemId } : {}),
+      });
     }
 
     return { updated, total: updated.length };

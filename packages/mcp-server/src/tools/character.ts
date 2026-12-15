@@ -89,7 +89,12 @@ export class CharacterTools {
             entityIdentifier: {
               type: 'string',
               description:
-                'Entity name or ID (can be item ID, action name, spell name, or effect name)',
+                'Entity name or ID (can be item ID, action name, spell name, or effect name). Items embedded inside other items (e.g. Cosmere RPG actions inside a weapon) are searched too.',
+            },
+            parentItemIdentifier: {
+              type: 'string',
+              description:
+                'Optional. Name or ID of the item that contains the entity, to look up an item embedded inside it (e.g. the Strike action inside a Cosmere RPG weapon). Item results list such embedded items under "nestedItems".',
             },
           },
           required: ['characterIdentifier', 'entityIdentifier'],
@@ -335,16 +340,22 @@ export class CharacterTools {
     const schema = z.object({
       characterIdentifier: z.string().min(1, 'Character identifier cannot be empty'),
       entityIdentifier: z.string().min(1, 'Entity identifier cannot be empty'),
+      parentItemIdentifier: z.string().min(1).optional(),
     });
 
-    const { characterIdentifier, entityIdentifier } = schema.parse(args);
+    const { characterIdentifier, entityIdentifier, parentItemIdentifier } = schema.parse(args);
 
-    this.logger.info('Getting character entity', { characterIdentifier, entityIdentifier });
+    this.logger.info('Getting character entity', {
+      characterIdentifier,
+      entityIdentifier,
+      parentItemIdentifier,
+    });
 
     try {
       const result = await this.foundryClient.query('foundry-mcp-bridge.getCharacterEntity', {
         characterIdentifier,
         entityIdentifier,
+        ...(parentItemIdentifier ? { parentItemIdentifier } : {}),
       });
       const { entityType, entity } = result;
 
@@ -379,6 +390,14 @@ export class CharacterTools {
           // Include full system data for advanced use cases
           system: entity.system,
           effects: entity.effects ?? [],
+          ...(entity.nestedItems ? { nestedItems: entity.nestedItems } : {}),
+          ...(entity.parentItemId
+            ? {
+                parentItemId: entity.parentItemId,
+                parentItemName: entity.parentItemName,
+                ephemeral: entity.ephemeral,
+              }
+            : {}),
         };
       } else if (entityType === 'action') {
         return {

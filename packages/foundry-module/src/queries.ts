@@ -247,6 +247,7 @@ export class QueryHandlers {
   private async handleGetCharacterEntity(data: {
     characterIdentifier: string;
     entityIdentifier: string;
+    parentItemIdentifier?: string;
   }): Promise<any> {
     try {
       // SECURITY: Silent GM validation
@@ -2272,7 +2273,13 @@ export class QueryHandlers {
 
   private async handleUpdateActorItems(data: {
     actorIdentifier: string;
-    itemUpdates: Array<{ id: string; name?: string; img?: string; system?: Record<string, any> }>;
+    itemUpdates: Array<{
+      id: string;
+      parentItemId?: string;
+      name?: string;
+      img?: string;
+      system?: Record<string, any>;
+    }>;
   }): Promise<any> {
     const gmCheck = this.validateGMAccess();
     if (!gmCheck.allowed) return { error: 'Access denied', success: false };
