@@ -247,6 +247,7 @@ export class QueryHandlers {
   private async handleGetCharacterEntity(data: {
     characterIdentifier: string;
     entityIdentifier: string;
+    parentItemIdentifier?: string;
   }): Promise<any> {
     try {
       // SECURITY: Silent GM validation
@@ -1761,6 +1762,7 @@ export class QueryHandlers {
 
   private async handleAddActorItems(data: {
     actorIdentifier: string;
+    parentItemId?: string;
     items: Array<{
       name: string;
       type: string;
@@ -1786,6 +1788,7 @@ export class QueryHandlers {
 
       return await this.dataAccess.addActorItems({
         actorIdentifier: data.actorIdentifier,
+        ...(data.parentItemId ? { parentItemId: data.parentItemId } : {}),
         items: data.items,
       });
     } catch (error) {
@@ -1800,6 +1803,7 @@ export class QueryHandlers {
     itemIds?: string[];
     itemNames?: string[];
     type?: string;
+    parentItemId?: string;
   }): Promise<any> {
     try {
       // SECURITY: Silent GM validation - writes to actor sheets are GM-only
@@ -1824,6 +1828,7 @@ export class QueryHandlers {
         ...(data.itemIds !== undefined ? { itemIds: data.itemIds } : {}),
         ...(data.itemNames !== undefined ? { itemNames: data.itemNames } : {}),
         ...(data.type !== undefined ? { type: data.type } : {}),
+        ...(data.parentItemId ? { parentItemId: data.parentItemId } : {}),
       });
     } catch (error) {
       throw new Error(
@@ -2272,7 +2277,13 @@ export class QueryHandlers {
 
   private async handleUpdateActorItems(data: {
     actorIdentifier: string;
-    itemUpdates: Array<{ id: string; name?: string; img?: string; system?: Record<string, any> }>;
+    itemUpdates: Array<{
+      id: string;
+      parentItemId?: string;
+      name?: string;
+      img?: string;
+      system?: Record<string, any>;
+    }>;
   }): Promise<any> {
     const gmCheck = this.validateGMAccess();
     if (!gmCheck.allowed) return { error: 'Access denied', success: false };

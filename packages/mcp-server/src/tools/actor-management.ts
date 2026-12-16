@@ -189,6 +189,11 @@ export class ActorManagementTools {
                 type: 'object',
                 properties: {
                   id: { type: 'string', description: 'ID of the embedded item.' },
+                  parentItemId: {
+                    type: 'string',
+                    description:
+                      'Optional. ID of the actor item that contains this item, to update an item embedded inside it (e.g. an action inside a Cosmere RPG weapon; get IDs from get-character-entity "nestedItems"). System-generated (ephemeral) embedded items cannot be updated.',
+                  },
                   name: { type: 'string', description: 'New display name.' },
                   img: { type: 'string', description: 'New icon path.' },
                   system: {
@@ -379,6 +384,7 @@ export class ActorManagementTools {
           z
             .object({
               id: z.string().min(1),
+              parentItemId: z.string().min(1).optional(),
               name: z.string().optional(),
               img: z.string().optional(),
               system: z.record(z.any()).optional(),
